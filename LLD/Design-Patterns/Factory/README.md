@@ -24,12 +24,63 @@ After: `factory.createNotificationClient(user).send(user, message)`
 | Client | [OrderService](src/service/OrderService.java) | Uses the factory; knows no vendor |
 | Composition root | [App](src/App.java) | Wires the real factory (the test wires a fake) |
 
+### Class diagram
+
 ```
-OrderService ──> NotificationClientFactory (interface)
-                          ▲
-                 NotificationFactory ──builds once──> Msg91 | Twilio | Push | Email
-                          │                           (all implement NotificationClient)
-                          └─ createNotificationClient(user): picks one, never calls `new`
+                         App  «composition root»
+                          │ builds NotificationFactory(cfg) once, injects it
+                          ▼
+┌──────────────────────────────────────────────────┐
+│ OrderService  «Client»                           │
+├──────────────────────────────────────────────────┤
+│ - factory : NotificationClientFactory            │
+│ + onOrderPlaced(user, orderId)                   │
+│     factory.createNotificationClient(user)       │
+│            .send(user, message)                  │
+└─────────────────────────┬────────────────────────┘
+                          │ depends on the interface only
+                          ▼
+┌──────────────────────────────────────────────────┐
+│ «interface» NotificationClientFactory            │
+├──────────────────────────────────────────────────┤
+│ + createNotificationClient(user)                 │
+└─────────────────────────▲────────────────────────┘
+                          │ implements
+┌─────────────────────────┴────────────────────────┐
+│ NotificationFactory  «Factory»                   │
+├──────────────────────────────────────────────────┤
+│ - clients : Map<String, NotificationClient>      │
+│ + NotificationFactory(cfg)       builds all once │
+│ + createNotificationClient(user)  picks one      │
+└─────────────────────────┬────────────────────────┘
+                          │ creates once at startup, returns one per user
+                          ▼
+┌──────────────────────────────────────────────────┐
+│ «interface» NotificationClient  «Product»        │
+├──────────────────────────────────────────────────┤
+│ + send(user, message)                            │
+└─────────────────────────▲────────────────────────┘
+                          │ implements  «Concrete Products», stateless, shared
+                          ├── Msg91SmsNotification     SMS, iOS
+                          ├── TwilioSmsNotification    SMS, others
+                          ├── PushNotification
+                          └── EmailNotification
+```
+
+### Runtime flow
+
+```
+STARTUP (once)
+  App ──> new NotificationFactory(cfg) ──> builds Msg91, Twilio, Push, Email (one each)
+  App ──> new OrderService(factory)
+
+PER REQUEST (millions of times)
+  OrderService.onOrderPlaced(user, orderId)
+    ├─> factory.createNotificationClient(user)   picks an existing instance by user, no `new`
+    └─> client.send(user, message)               user's phone / device token read here
+
+TEST
+  new OrderService(user -> fakeClient)           no real factory, no network
 ```
 
 ## The key idea: two kinds of data
@@ -83,6 +134,19 @@ class SmsWorkflow extends NotificationWorkflow {
 }
 ```
 
+```
+┌──────────────────────────────────────────────┐
+│ NotificationWorkflow  «abstract Creator»     │
+├──────────────────────────────────────────────┤
+│ + notify(user, msg)    final workflow        │
+│ # createClient(user)   ← factory method      │
+└───────────────────────▲──────────────────────┘
+                        │ extends  «Concrete Creators» override createClient()
+                        ├── SmsWorkflow     createClient() → Msg91 / Twilio
+                        └── PushWorkflow    createClient() → PushNotification
+  Products = NotificationClient implementations
+```
+
 - **Factory Method vs Strategy:** Strategy *injects* behavior (composition, can swap at runtime). Factory Method has a *subclass override* creation (inheritance, fixed per subclass).
 - Factory Method is the creational version of Template Method.
 
@@ -124,3 +188,123 @@ javac -d bin $(find src test -name '*.java')
 java -cp bin App
 java -cp bin service.OrderServiceTest
 ```
+
+
+# Abstract Factory Pattern — Notification Service
+
+> Build a **family of related products** that must be used together.
+> Pick the family once; every product comes from it, so families **can't mix**.
+
+## Problem
+
+One deployment per region. Each region must use **its own vendor family** (data residency, India's DLT rules, one billing account per region). `OrderService` sends SMS, WhatsApp and Email for every order.
+
+| Region | SMS | WhatsApp | Email |
+|---|---|---|---|
+| India | MSG91 | Gupshup | Netcore |
+| US | Twilio | Twilio | SendGrid |
+
+**Without the pattern:**
+
+```
+deployment: region = IN
+OrderService.onOrderPlaced(user)
+  ├── SMS       ──> new Msg91SmsClient()         ✅ India vendor
+  ├── WhatsApp  ──> new TwilioWhatsappClient()   ❌ US vendor in India → compliance bug
+  └── Email     ──> new NetcoreEmailClient()     ✅ India vendor
+        ▲
+        each `new` is picked separately, so nothing stops a mix
+```
+
+**Goals:** pick the region once at startup · make mixing impossible · a new region means new classes only
+
+## Solution
+
+### Class diagram
+
+```
+                         App  «composition root»
+                          │ reads region from config, once at startup
+                          ▼
+              RegionFactoryProvider.getFactory(region)    ← the ONLY place that checks region
+                          │ returns one family
+                          ▼
+┌──────────────────────────────────────────────────┐
+│ «interface» NotificationClientFactory            │
+│ «Abstract Factory»                               │
+├──────────────────────────────────────────────────┤
+│ + getSmsClient()      : SmsClient                │
+│ + getWhatsappClient() : WhatsappClient           │
+│ + getEmailClient()    : EmailClient              │
+└─────────────────────────▲────────────────────────┘
+                          │ implements  «Concrete Factories»
+                          ├── IndiaNotificationClientFactory
+                          │       creates Msg91SmsClient, GupshupWhatsappClient, NetcoreEmailClient
+                          └── USNotificationClientFactory
+                                  creates TwilioSmsClient, TwilioWhatsappClient, SendGridEmailClient
+```
+
+### Families grid
+
+| Factory (family) | `SmsClient` | `WhatsappClient` | `EmailClient` |
+|---|---|---|---|
+| IndiaNotificationClientFactory | Msg91SmsClient | GupshupWhatsappClient | NetcoreEmailClient |
+| USNotificationClientFactory | TwilioSmsClient | TwilioWhatsappClient | SendGridEmailClient |
+
+```
+New region  = new ROW     → new factory + its clients, nothing else changes      ✅ easy
+New channel = new COLUMN  → new interface + edit EVERY factory                   ❌ weak spot
+```
+
+### Runtime flow
+
+```
+STARTUP (once)
+  App ──> RegionFactoryProvider.getFactory("IN") ──> IndiaNotificationClientFactory
+  App ──> new OrderService(factory)
+
+PER REQUEST
+  OrderService.onOrderPlaced(user, order)
+    ├─> factory.getSmsClient().send(...)          all three come from the SAME family,
+    ├─> factory.getWhatsappClient().send(...)     so India and US vendors can never mix
+    └─> factory.getEmailClient().send(...)
+```
+
+### Pseudo-code
+
+```
+interface SmsClient {send sms}            // Msg91SmsClient, TwilioSmsClient implement it
+interface WhatsappClient {send message}   // GupshupWhatsappClient, TwilioWhatsappClient implement it
+interface EmailClient {send email}        // NetcoreEmailClient, SendGridEmailClient implement it
+
+interface NotificationClientFactory (getSmsClient, getWhatsappClient, getEmailClient)
+
+class IndiaNotificationClientFactory implements NotificationClientFactory
+ - list all indian notification clients
+class USNotificationClientFactory implements NotificationClientFactory
+ - list all us notification clients
+
+class RegionFactoryProvider (static getFactory(String region) -> return factory based on region)
+ - the only place that checks region; the abstract factory never knows its subclasses
+
+---- main ----
+NotificationClientFactory factory = RegionFactoryProvider.getFactory("india") // pass region on startup
+
+SmsClient smsClient = factory.getSmsClient()
+WhatsappClient whatsappClient = factory.getWhatsappClient();
+EmailClient emailClient = factory.getEmailClient()
+
+smsClient.send(user, message) // usage
+
+// if you want user's config based on client then just like factory we can send userConfig in method to get a specific client like `factory.getSmsClient(user)`
+// to add a new region we have to create a new factory and notification clients
+```
+
+### Interview Q&A
+
+| Question | Answer |
+|---|---|
+| Why not `static getFactory(region)` in the abstract factory? | The base type would know every subclass. Keep choosing (provider) separate from using (factory). |
+| Abstract Factory or Simple Factory? | Use Abstract Factory when several products must match; use Simple Factory to pick one product by input. |
+| How does it relate to Factory Method? | Each `getXClient()` is a factory method; an Abstract Factory groups the ones that belong together. |
+| Per-user choice inside a region? | `getSmsClient(user)` puts a Simple Factory inside the Abstract Factory. |

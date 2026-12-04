@@ -12,10 +12,42 @@
 | Context | [Navigator](src/context/Navigator.java) | Holds a strategy, runs the stable workflow, delegates the varying step |
 | Client | [App](src/App.java) | Picks the strategy, talks only to the Context |
 
+### Class diagram
+
 ```
-App ──uses──> Navigator ──has-a──> RouteStrategy
-                                    ▲            ▲
-                             RoadStrategy   WalkingStrategy
+                    App  «Client»
+                     │ creates a concrete strategy, injects it, calls buildRoute()
+                     ▼
+┌────────────────────────────────────────┐
+│ Navigator  «Context»                   │
+├────────────────────────────────────────┤
+│ - strategy : RouteStrategy             │
+│ + Navigator(strategy)                  │
+│ + setRouteStrategy(strategy)           │
+│ + buildRoute(src, dst)                 │
+└────────────────────┬───────────────────┘
+                     │ has-a, delegates buildRoute()
+                     ▼
+┌────────────────────────────────────────┐
+│ «interface» RouteStrategy  «Strategy»  │
+├────────────────────────────────────────┤
+│ + buildRoute(src, dst)                 │
+└────────────────────▲───────────────────┘
+                     │ implements
+                     ├── RoadStrategy       «Concrete Strategy»
+                     └── WalkingStrategy    «Concrete Strategy»
+```
+
+### Runtime flow
+
+```
+App ──> new Navigator(new RoadStrategy())
+App ──> navigator.buildRoute(src, dst) ──> Navigator ──> RoadStrategy.buildRoute()
+
+App ──> navigator.setRouteStrategy(new WalkingStrategy())      // runtime swap, e.g. Walk button
+
+App ──> navigator.buildRoute(src, dst) ──> Navigator ──> WalkingStrategy.buildRoute()
+                                           (Navigator code unchanged)
 ```
 
 ## Why a Context (and not calling `RoadStrategy` directly)?
