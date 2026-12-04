@@ -1,3 +1,18 @@
+# Realtime-Collab
+
+**Study guide (full concepts, examples, pseudocode, index):** [docs/README.md](docs/README.md)
+
+| Roadmap step below | Guide chapters |
+|---|---|
+| Step 1: Foundations | [1. Clocks](docs/01-time-clocks-causality.md), [2. Replication & merging](docs/02-replication-consistency-merging.md) |
+| Step 2: Lerp and live cursors | [3. Lerp & netcode](docs/03-lerp-interpolation-netcode.md), [4. Transport & scaling](docs/04-realtime-transport-scaling.md) |
+| Step 3: CRDT basics | [5. CRDT fundamentals](docs/05-crdt-fundamentals.md) |
+| Step 4: OT on plain text | [6. Operational transformation](docs/06-operational-transformation.md) |
+| Step 5: CRDTs for text | [7. Sequence CRDTs](docs/07-sequence-crdts-text-lists.md) |
+| Step 6: Production concerns | [8. Sync & storage](docs/08-sync-storage-offline.md), [9. Presence](docs/09-presence-awareness.md), [10. Real systems](docs/10-server-authoritative-real-systems.md), [11. Testing](docs/11-testing-distributed-algorithms.md), [12. Interviews](docs/12-system-design-interviews.md) |
+
+## Practice roadmap
+
 Learn these in this order. Each step builds on the one before, and each ends with something you build in Go. Use Go for the algorithms and the servers. Use plain browser JavaScript only for drawing, because lerping happens in the browser. You need Node.js only to try the production libraries (Yjs, ShareDB) at the end. Node 24 is already installed on your Mac.
 
 ## What each topic is
